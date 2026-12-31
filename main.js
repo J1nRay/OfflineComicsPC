@@ -1,9 +1,11 @@
-const { app, BrowserWindow, protocol, ipcMain, dialog, shell, Menu } = require('electron');
+const { app, BrowserWindow, protocol, ipcMain, dialog, shell, Menu, net } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const fsp = fs.promises;
 const { Library } = require('./lib/library');
 const { mimeFor } = require('./lib/media');
+const { checkForUpdates, releasePage } = require('./lib/updates');
+const { version } = require('./package.json');
 
 app.setName('OfflineComics');
 
@@ -173,7 +175,10 @@ async function bookContextMenu(event, id) {
 }
 
 function registerIpc() {
-  ipcMain.handle('library:snapshot', () => library.snapshot());
+  ipcMain.handle('library:snapshot', () => ({ ...library.snapshot(), version }));
+
+  ipcMain.handle('updates:check', () => checkForUpdates(net.fetch, version).catch(() => null));
+  ipcMain.handle('updates:open', () => shell.openExternal(releasePage));
 
   ipcMain.handle('library:addFolder', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {

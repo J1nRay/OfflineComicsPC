@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('comics', {
   toggleBookmark: (bookId, page) => ipcRenderer.invoke('bookmark:toggle', { bookId, page }),
   removeBookmark: (id) => ipcRenderer.invoke('bookmark:remove', id),
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
+  openReleasePage: () => ipcRenderer.invoke('updates:open'),
   onWindowMaximized: (callback) => {
     const handler = (_event, value) => callback(value);
     ipcRenderer.on('window:maximized', handler);

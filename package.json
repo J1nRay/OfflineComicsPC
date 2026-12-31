@@ -1,7 +1,7 @@
 {
   "name": "offline-comics",
   "productName": "OfflineComics",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "本地离线漫画阅读器",
   "author": "OfflineComics",
   "main": "main.js",

@@ -1,8 +1,8 @@
 # OfflineComics
 
-一款完全离线运行的本地漫画阅读器。基于 Electron 构建，支持导入漫画文件夹与 ZIP/CBZ 压缩包，提供书架管理、封面与标签、翻页/卷轴双阅读模式、阅读进度与书签记录。所有数据仅保存在本机，不联网、不上传。
+一款支持离线阅读的本地漫画阅读器。支持导入漫画文件夹与 ZIP/CBZ 压缩包，提供书架管理、封面与标签、翻页和卷轴模式。漫画、书库与阅读记录保存在本机。检查更新时会访问 GitHub，可在设置中关闭自动检查。
 
-- 版本：1.0.1
+- 版本：1.1.0 · [下载 Windows 安装版或便携版](https://github.com/J1nRay/OfflineComicsPC/releases/latest)
 - 作者：DeepSeek-V4.1-Flash & J1nRay
 - 平台：Windows（x64）
 
@@ -40,6 +40,13 @@
 - 预加载：提前缓存前后页，翻页更流畅
 - 外观：4 种阅读背景、亮度调节、页码显示、翻页动画、自动隐藏工具栏
 - 全屏阅读
+
+### 软件更新
+
+- 从 1.1.0 开始，启动后默认在后台检查 GitHub 正式版。成功后 24 小时内不重复自动查询，持续运行时会定期检查。网络出错时仍可阅读，应用保持运行时一小时后重试。
+- 有新版时，侧栏“设置”会显示“有新版”。打开“设置 → 软件更新”，点击“查看 v…”即可用浏览器打开本项目的 GitHub 发布页。应用不会自动下载、执行文件或替换程序。
+- 关闭“自动检查更新”后仍可手动点击“检查更新”。查询时只请求本仓库的公开发布信息，不发送漫画、文件路径、书架、书签或阅读记录。
+- 使用旧版的读者需要先手动升级一次。退出程序后，安装版运行新的安装包，便携版替换原来的 exe。继续使用原数据目录即可保留书架和阅读记录。
 
 ### 其他
 
@@ -96,7 +103,7 @@
 - `nodeIntegration: false`：页面里没有 `require`
 - `sandbox: true` 启用渲染进程沙箱。拖放导入时仅由预加载脚本从系统提供的文件对象获取路径。
 - 页面 CSP 限制为 `'self'`，图片额外允许 `oc:` / `data:` / `blob:`
-- 外部链接与 `window.open` 一律拦截
+- 应用窗口拦截页面导航和 `window.open`。仅允许主进程通过系统浏览器打开固定的 GitHub 发布页。
 
 ### 3.2 渲染层与主进程通信
 
@@ -125,6 +132,7 @@ app.js / reader.js
 | `progress:set` / `progress:clear` / `progress:clearAll` | 阅读进度 |
 | `bookmark:toggle` / `bookmark:remove` | 书签 |
 | `settings:update` | 保存设置 |
+| `updates:check` / `updates:open` | 查询最新正式版、在系统浏览器中打开项目发布页 |
 | `window:*` | 最小化/最大化/关闭 |
 
 ### 3.3 图片加载：oc:// 自定义协议
@@ -186,6 +194,7 @@ OfflineComics/
 │     └─ select.js         自定义下拉框
 ├─ lib/                    主进程业务模块
 │  ├─ library.js           书库核心与持久化
+│  ├─ updates.js           查询 GitHub 正式版并比较版本
 │  ├─ scanner.js           目录递归扫描
 │  ├─ archive.js           ZIP/CBZ 会话
 │  ├─ cover.js             封面缩略图
@@ -216,7 +225,7 @@ npm run dev
 
 `npm run dev` 运行 `electron .`。改完 `src/` 下的文件重启即可。
 
-使用 `npm test` 运行书库和阅读器回归测试。测试会在临时目录创建样本书库，并短暂启动一个 Electron 窗口，需要可用的桌面环境。
+使用 `npm test` 运行书库、阅读器和更新检测回归测试。测试会在临时目录创建样本书库，并短暂启动一个 Electron 窗口，需要可用的桌面环境。更新测试使用模拟响应。
 
 ### 5.3 打包 exe
 
@@ -226,8 +235,8 @@ npm run dist
 
 产物：
 
-- `dist\OfflineComics-Setup-1.0.1.exe`：NSIS 安装版，可选安装目录，创建桌面/开始菜单快捷方式
-- `dist\OfflineComics-1.0.1-portable.exe`：免安装便携版
+- `dist\OfflineComics-Setup-1.1.0.exe` 为 NSIS 安装版，可选安装目录，创建桌面和开始菜单快捷方式
+- `dist\OfflineComics-1.1.0-portable.exe` 为免安装便携版
 - `dist\win-unpacked\`：未压缩目录版，便于排查
 
 其他脚本：
@@ -281,6 +290,7 @@ npm run dist
 
 ### 6.4 设置项
 
+- 软件更新：当前版本、手动检查、自动检查开关和新版下载入口
 - 外观：主题（深色/浅色/跟随系统）、封面大小
 - 阅读：默认模式、翻页方向、页面适配、双页、页间距、工具栏自动隐藏、翻页动画、预加载页数、背景、亮度、页码
 - 书架：默认排序、重新扫描
@@ -333,7 +343,7 @@ npm run dist
 - 输出目录：`build.directories.output`，默认 `dist`
 - 只打包运行时需要的文件：`build.files`（当前为 `main.js`、`preload.js`、`src/**/*`、`lib/**/*`、`package.json`）
 
-升级版本时建议同步修改 `version`，可避免 Windows 图标缓存与升级识别问题。
+发布前同步更新 `package.json` 和 `package-lock.json` 的版本号。将安装版、便携版和 SHA-256 校验文件上传至 GitHub Release，核对后以同版本的 `v主版本.次版本.修订号` 标签发布为最新正式版。客户端使用 [GitHub 最新正式版接口](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)，单独推送代码或标签不会触发更新提示。
 
 ### 7.5 调试建议
 
@@ -353,7 +363,7 @@ npm run dev
 - 压缩包仅支持 ZIP/CBZ；RAR/CBR/7z/CB7/TAR 会被跳过并在导入结果中提示
 - 图片格式受 Chromium 支持范围限制（JPG/PNG/WebP/GIF/BMP/AVIF）
 - 不支持 PDF、EPUB 等文档格式
-- 无云同步、无在线书源，设计上就是纯离线
+- 无云同步、无在线书源。关闭自动检查且不手动检查时，可完全离线使用
 - 安装包未做代码签名，Windows SmartScreen 可能出现“未知发布者”提示
 
 ---

@@ -23,6 +23,8 @@ const state = {
 let toastTimer = null;
 let reader = null;
 let modal = null;
+const update = { available: '', checkedAt: 0, checking: false, failed: false, timer: null };
+const day = 24 * 60 * 60 * 1000;
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -77,6 +79,7 @@ async function reload() {
   state.bookmarks = data.bookmarks || [];
   state.recent = data.recent || [];
   state.settings = data.settings || {};
+  state.version = data.version;
   state.sort = state.settings.librarySort || 'recent';
   if (state.activeFolderId && !state.folders.some((folder) => folder.id === state.activeFolderId)) {
     state.activeFolderId = null;
@@ -203,6 +206,7 @@ function renderView() {
   const root = $('#viewRoot');
   if (state.view === 'settings') {
     root.innerHTML = settingsViewHtml();
+    renderUpdateStatus();
     enhanceSelects(root);
     return;
   }
@@ -449,6 +453,63 @@ function segmented(key, current, items) {
   ).join('')}</div>`;
 }
 
+function renderUpdateStatus() {
+  $('#updateBadge').hidden = !update.available;
+  const status = $('#updateStatus');
+  if (!status) return;
+  const check = $('[data-action="check-updates"]');
+  check.disabled = update.checking;
+  check.textContent = update.checking ? '检查中…' : '检查更新';
+  const release = $('[data-action="open-release"]');
+  release.hidden = !update.available;
+  release.textContent = `查看 v${update.available}`;
+  status.textContent = update.checking ? '正在连接 GitHub…'
+    : update.failed ? '未能检查更新，请检查网络或稍后重试'
+    : update.available ? `发现新版本 v${update.available}，可前往 GitHub 下载`
+    : update.checkedAt ? `已是最新版本 · ${new Date(update.checkedAt).toLocaleString()} 检查`
+    : '从 GitHub 获取最新正式版信息';
+}
+
+function scheduleUpdateCheck() {
+  clearTimeout(update.timer);
+  if (!state.settings.autoCheckUpdates || update.checking) return;
+  const delay = update.failed ? day / 24 : Math.max(3000, update.checkedAt + day - Date.now());
+  update.timer = setTimeout(checkUpdates, delay);
+}
+
+async function checkUpdates() {
+  if (update.checking) return;
+  update.checking = true;
+  renderUpdateStatus();
+  const available = await api.checkForUpdates().catch(() => null);
+  update.checking = false;
+  update.failed = available === null;
+  if (!update.failed) {
+    update.available = available;
+    update.checkedAt = Date.now();
+    try {
+      localStorage.setItem('updateCheck', JSON.stringify({
+        version: state.version, available, checkedAt: update.checkedAt
+      }));
+    } catch { /* 缓存不可写时仍可在本次运行中检查更新。 */ }
+  }
+  renderUpdateStatus();
+  scheduleUpdateCheck();
+}
+
+function setupUpdates() {
+  try {
+    const cached = JSON.parse(localStorage.getItem('updateCheck'));
+    if (cached?.version === state.version && Number.isSafeInteger(cached.checkedAt)
+        && cached.checkedAt > 0 && cached.checkedAt <= Date.now() && typeof cached.available === 'string') {
+      update.checkedAt = cached.checkedAt;
+      update.available = cached.available;
+    }
+  } catch { /* 忽略损坏的缓存。 */ }
+  renderUpdateStatus();
+  scheduleUpdateCheck();
+}
+
 function settingsViewHtml() {
   const s = state.settings;
   return `
@@ -459,6 +520,21 @@ function settingsViewHtml() {
           <p class="view-sub">设置会自动保存，所有数据仅保存在本机</p>
         </div>
       </header>
+
+      <section class="setting-group">
+        <h3>软件更新</h3>
+        <div class="setting-row">
+          <div class="setting-label"><span>OfflineComics v${escapeHtml(state.version)}</span><small role="status" id="updateStatus"></small></div>
+          <div class="head-actions">
+            <button class="btn" data-action="check-updates">检查更新</button>
+            <button class="btn btn-primary" data-action="open-release" hidden></button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label"><span>自动检查更新</span><small>每天向 GitHub 查询一次，仅提示新版，不会自动下载或安装</small></div>
+          <label class="switch"><input type="checkbox" aria-label="自动检查更新" data-setting="autoCheckUpdates"${s.autoCheckUpdates ? ' checked' : ''}><span></span></label>
+        </div>
+      </section>
 
       <section class="setting-group">
         <h3>外观</h3>
@@ -566,7 +642,7 @@ function settingsViewHtml() {
         </div>
         <div class="setting-row about-stacked">
           <div class="setting-label"><span>应用简介</span></div>
-          <p class="about-value">完全离线运行的本地漫画阅读器。支持导入文件夹与 ZIP/CBZ 压缩包，提供书架分组、封面与标签管理、翻页与卷轴两种阅读模式、阅读进度与书签记录；所有数据仅保存在本机，不联网、不上传。</p>
+          <p class="about-value">支持离线阅读文件夹与 ZIP/CBZ 漫画，提供书架分组、封面、标签、翻页和卷轴模式。漫画、进度与书签保存在本机。检查更新时会访问 GitHub，不上传书库数据。</p>
         </div>
         <div class="setting-row">
           <div class="setting-label"><span>作者</span></div>
@@ -889,6 +965,7 @@ function handleAddFiles() {
 
 async function updateSetting(key, value) {
   state.settings = await api.updateSettings({ [key]: value });
+  if (key === 'autoCheckUpdates') scheduleUpdateCheck();
   applyAppearance();
   if (key === 'librarySort') {
     state.sort = value;
@@ -958,6 +1035,12 @@ function setupViewEvents() {
     const actionEl = event.target.closest('[data-action]');
     if (!actionEl) return;
     const action = actionEl.dataset.action;
+
+    if (action === 'check-updates') return checkUpdates();
+    if (action === 'open-release') {
+      await api.openReleasePage().catch(() => toast('无法打开浏览器，请检查默认浏览器设置', true));
+      return;
+    }
 
     if (action === 'open') {
       openBook(actionEl.dataset.id);
@@ -1052,7 +1135,12 @@ function setupViewEvents() {
     const key = control.dataset.setting;
     const value = control.type === 'range' ? Number(control.value)
       : control.type === 'checkbox' ? control.checked : control.value;
-    await updateSetting(key, value);
+    try {
+      await updateSetting(key, value);
+    } catch (error) {
+      if (control.type === 'checkbox') control.checked = state.settings[key];
+      throw error;
+    }
   });
 
   root.addEventListener('input', (event) => {
@@ -1211,6 +1299,7 @@ async function boot() {
   setupDropzone();
   render();
   enhanceSelects(document);
+  setupUpdates();
   state.booted = true;
 }
 

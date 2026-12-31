@@ -18,7 +18,7 @@ if (!process.versions.electron) {
     const lib = new Library(data);
     lib.init();
     await lib.addPaths([root]);
-    lib.updateSettings({ doublePage: true, animation: false });
+    lib.updateSettings({ doublePage: true, animation: false, autoCheckUpdates: false });
     const { id } = lib.snapshot().books[0];
     lib.close();
 

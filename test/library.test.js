@@ -193,6 +193,10 @@ test('并发重扫不会重复导入，预加载期间淘汰的压缩包仍能�
 
 test('设置只接受合法字段及值，拒绝无效书签和越界页码', async (t) => {
   const { root, lib } = fixture(t);
+  assert.equal(lib.settings.autoCheckUpdates, true);
+  lib.updateSettings({ autoCheckUpdates: false });
+  lib.init();
+  assert.equal(lib.updateSettings({ autoCheckUpdates: 'true' }).autoCheckUpdates, false);
   const s = lib.updateSettings({ theme: 'light', brightness: 999, preloadPages: -1, unknown: true });
   assert.equal(s.brightness, 160);
   assert.equal(s.preloadPages, 0);
