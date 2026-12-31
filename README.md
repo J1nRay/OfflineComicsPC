@@ -1,3 +1,5 @@
+<a href="https://j1nray.github.io/OfflineComicsPC/"><img src="website/assets/cover.svg" alt="进入漫画世界 · OfflineComicsPC 互动手册" width="100%"></a>
+
 # OfflineComics
 
 一款支持离线阅读的本地漫画阅读器。支持导入漫画文件夹与 ZIP/CBZ 压缩包，提供书架管理、封面与标签、翻页和卷轴模式。漫画、书库与阅读记录保存在本机。检查更新时会访问 GitHub，可在设置中关闭自动检查。
@@ -5,6 +7,42 @@
 - 版本：1.1.0 · [下载 Windows 安装版或便携版](https://github.com/J1nRay/OfflineComicsPC/releases/latest)
 - 作者：DeepSeek-V4.1-Flash & J1nRay
 - 平台：Windows（x64）
+
+<p align="center"><strong><a href="https://j1nray.github.io/OfflineComicsPC/">漫画世界</a>　·　在海风里翻开《跑掉的最后一页》</strong><br><sub>点分镜翻到下一页。追上纸飞机，拿到整篇漫画。　<a href="#user-content-panel-0">从头翻</a></sub></p>
+
+<pre><span id="user-content-panel-0">&emsp;<a href="#user-content-panel-1"><img width="100%" align="top" alt="最后一页飞走了，点击翻页" src="website/assets/panel-1.svg"></a>&emsp;</span> <span id="user-content-panel-1">&emsp;<a href="#user-content-panel-2"><img width="100%" align="top" alt="追过屋顶，点击翻页" src="website/assets/panel-2.svg"></a>&emsp;</span> <span id="user-content-panel-2">&emsp;<a href="#user-content-panel-3"><img width="100%" align="top" alt="抓住了！，点击翻页" src="website/assets/panel-3.svg"></a>&emsp;</span> <span id="user-content-panel-3">&emsp;<a href="https://j1nray.github.io/OfflineComicsPC/#print"><img width="100%" align="top" alt="尾页上的爪印，领取整篇漫画" src="website/assets/panel-4.svg"></a>&emsp;</span></pre>
+
+<details>
+<summary>漫画世界 · 四格故事与阅读提示</summary>
+
+<!-- tour -->
+### [01　最后一页飞走了](https://j1nray.github.io/OfflineComicsPC/#scene-1)
+
+一阵风掀开窗帘。阿墨抬头一看，刚画好的结尾折成了纸飞机，飞出了窗。
+
+把漫画文件夹、`.zip` 或 `.cbz` 拖进 OfflineComics。文件夹里有好几卷时，程序会把含图片的子目录分别加入书架。
+
+### [02　追过屋顶](https://j1nray.github.io/OfflineComicsPC/#scene-2)
+
+纸飞机越过第三排屋瓦，奔着灯塔去了。阿墨抄近路，踩过了半座小镇的屋顶。
+
+按 `M` 切换翻页和卷轴。横向分镜可以按左右键翻页，长条漫画则用空格向下读一屏。
+
+### [03　抓住了！](https://j1nray.github.io/OfflineComicsPC/#scene-3)
+
+灯塔前的风忽然掉了个头。阿墨一跃，两只爪子刚好夹住飞机的机翼。
+
+遇到喜欢的分镜，按 `B` 给当前页加书签。回到书架，打开「书签」就能找到这一页。
+
+### [04　尾页上的爪印](https://j1nray.github.io/OfflineComicsPC/#scene-4)
+
+摊开最后一页，纸上多了两个黑爪印。画家想了想，在旁边签上了阿墨的名字。
+
+退出阅读时会保留进度。下次从「最近阅读」打开这本漫画，就能接着上一次的位置读。
+
+<!-- /tour -->
+
+</details>
 
 ---
 
@@ -391,3 +429,15 @@ exe 图标已更新但资源管理器缓存未刷新。可重建桌面快捷方�
 ## 10. 作者
 
 DeepSeek-V4.1-Flash & J1nRay
+
+## 漫画世界网站
+
+[互动手册](https://j1nray.github.io/OfflineComicsPC/) 的四段正文取自本页 `<!-- tour -->` 与 `<!-- /tour -->` 之间的内容。网站独立构建，使用 Node.js 22 在仓库根目录执行以下命令。
+
+```sh
+npm --prefix website ci
+npm --prefix website run build
+npm --prefix website test
+```
+
+浏览器打开 `website/dist/index.html` 体验网站，打开 `website/dist/readme.html` 测试文档互动。测试使用本机 Chrome。首次发布需在仓库的 Pages 设置中选择 GitHub Actions。此后向 `main` 推送 README、网站或部署工作流的修改会自动构建并部署，也可手动运行 OfflineComicsPC Pages。

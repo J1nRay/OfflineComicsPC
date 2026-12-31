@@ -1,0 +1,13 @@
+{
+  "name": "offlinecomicspc-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node checks/site.mjs"
+  },
+  "devDependencies": {
+    "marked": "18.4.5",
+    "playwright-core": "1.66.1"
+  }
+}

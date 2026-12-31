@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>漫画世界 · OfflineComicsPC</title>
+<link rel="icon" href="assets/mark.svg">
+<link rel="stylesheet" href="assets/site.css">
+<script defer src="assets/site.js"></script>
+</head>
+<body id="top">
+<header><div class="bar">
+  <a class="brand" href="#top"><img width="34" height="34" src="assets/mark.svg" alt="">OfflineComicsPC</a>
+  <nav aria-label="网站导航"><a href="#scene-1">读漫画</a><a href="#print">收藏全篇</a><a href="readme.html">README ↗</a></nav>
+  <a class="download" href="https://github.com/J1nRay/OfflineComicsPC/releases/latest">下载应用 ↓</a>
+</div></header>
+<main>
+<div class="cover">
+  <div class="title">
+    <span class="issue">特别短篇　/　VOL. 01</span>
+    <h1>漫画<span>世界</span></h1>
+    <p>跑掉的最后一页</p>
+    <a class="go" href="#scene-1">开始阅读 <b>→</b></a>
+  </div>
+  <div class="seal">全四格<br><b>完结</b></div>
+</div>
+<div class="strip"><b>OFFLINE COMICS</b><span>本地漫画阅读器　 /　 ZIP · CBZ · 文件夹</span><a href="#scene-1">向下翻阅 ↓</a></div>
+<div class="pages">
+  <aside><strong>分镜目录</strong>{{menu}}<a href="#print">＋　收藏全篇</a></aside>
+  <article>{{scenes}}</article>
+</div>
+</main>
+<footer><a href="#top">↑ 返回开头</a><a href="readme.html">OfflineComicsPC · 完整文档 ↗</a></footer>
+<dialog aria-labelledby="prize">
+  <form method="dialog"><h2 id="prize">跑掉的最后一页 · 全四格</h2><button aria-label="关闭">×</button></form>
+  <canvas aria-label="跑掉的最后一页 · 全四格"></canvas>
+  <div class="actions"><a id="save">保存 PNG ↓</a></div>
+</dialog>
+<img id="art" src="{{artwork}}" alt="" hidden>
+</body>
+</html>
