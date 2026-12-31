@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; img-src 'self' oc: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self';">
+        content="default-src 'self'; img-src 'self' oc: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">
   <title>OfflineComics</title>
   <link rel="stylesheet" href="./css/base.css">
   <link rel="stylesheet" href="./css/library.css">
@@ -187,7 +187,7 @@
     </div>
 
     <footer class="reader-bottom" id="readerBottom">
-      <button class="reader-icon" id="btnPrev" title="上一页 (←)">
+      <button class="reader-icon" id="btnPrev" title="上一页">
         <svg class="icon"><use href="#i-chevron-left"/></svg>
       </button>
       <div class="slider-wrap">
@@ -197,7 +197,7 @@
         <input type="text" id="pageInput" inputmode="numeric" value="1" aria-label="跳到指定页">
         <span>/</span><span id="pageTotalText">0</span>
       </div>
-      <button class="reader-icon" id="btnNext" title="下一页 (→)">
+      <button class="reader-icon" id="btnNext" title="下一页">
         <svg class="icon"><use href="#i-chevron-right"/></svg>
       </button>
     </footer>
@@ -206,7 +206,7 @@
   <aside class="reader-settings" id="readerSettings" hidden>
     <header>
       <h2>阅读设置</h2>
-      <button class="reader-icon" id="readerSettingsClose"><svg class="icon"><use href="#i-close"/></svg></button>
+      <button class="reader-icon" id="readerSettingsClose" aria-label="关闭阅读设置"><svg class="icon"><use href="#i-close"/></svg></button>
     </header>
     <div class="settings-scroll">
       <section class="setting-group">
@@ -237,7 +237,7 @@
         </div>
         <div class="setting-row">
           <div class="setting-label"><span>预加载页数</span><small>提前缓存前后页</small></div>
-          <div class="range-wrap"><input type="range" min="0" max="5" step="1" data-rsetting="preloadPages"><em></em></div>
+          <div class="range-wrap"><input type="range" min="0" max="6" step="1" data-rsetting="preloadPages"><em></em></div>
         </div>
       </section>
 
@@ -297,7 +297,7 @@
   <div class="modal-card" id="modalCard" role="dialog" aria-modal="true"></div>
 </div>
 
-<div class="toast" id="toast" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
 
 <div class="drop-overlay" id="dropOverlay" hidden>
   <div class="drop-card">

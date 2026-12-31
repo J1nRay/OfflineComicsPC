@@ -184,9 +184,7 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('scroll', (event) => {
-  if (!openState) return;
-  if (event.target.closest && event.target.closest('.oc-select-menu')) return;
-  closeSelectMenu();
+  if (openState && event.target.contains(openState.trigger)) closeSelectMenu();
 }, true);
 
 window.addEventListener('resize', () => closeSelectMenu());

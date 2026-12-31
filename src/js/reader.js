@@ -1,5 +1,5 @@
 // 阅读器：翻页 / 卷轴、缩放平移、书签、进度与阅读设置
-import { refreshSelects } from './select.js';
+import { closeSelectMenu, refreshSelects } from './select.js';
 
 const BG_COLORS = {
   ink: '#08090b',
@@ -37,11 +37,7 @@ export class Reader {
     this.dragDy = 0;
     this.suppressClick = false;
     this.tapTimer = null;
-    this.saveTimer = null;
-    this.settingsTimer = null;
     this.hideTimer = null;
-    this.sliderTimer = null;
-    this.observer = null;
     this.suppressScrollUntil = 0;
     this.alignTarget = null;
     this.alignFrame = 0;
@@ -49,10 +45,11 @@ export class Reader {
     this.preloadCache = new Map();
     this.lastWheel = 0;
     this.onScrollTrack = () => {
-      const now = performance.now();
-      if (now - (this.lastScrollSync || 0) < 80) return;
-      this.lastScrollSync = now;
-      this.syncPageFromScroll();
+      if (this.scrollFrame) return;
+      this.scrollFrame = requestAnimationFrame(() => {
+        this.scrollFrame = 0;
+        this.syncPageFromScroll();
+      });
     };
 
     this.el = {};
@@ -99,6 +96,11 @@ export class Reader {
     $('btnFullscreen').addEventListener('click', () => this.toggleFullscreen());
     $('readerSettingsClose').addEventListener('click', () => this.closePanels());
     this.el.scrim.addEventListener('click', () => this.closePanels());
+    this.el.scrollViewport.addEventListener('scroll', this.onScrollTrack, { passive: true });
+    this.el.scrollViewport.addEventListener('load', this.onScrollTrack, true);
+    this.el.scrollViewport.addEventListener('error', (event) => {
+      event.target.alt += '加载失败';
+    }, true);
 
     this.el.modeSwitch.addEventListener('click', (event) => {
       const button = event.target.closest('button[data-mode]');
@@ -107,22 +109,28 @@ export class Reader {
 
     this.el.slider.addEventListener('input', () => {
       const value = Number(this.el.slider.value);
+      this.el.pageInput.value = String(value + 1);
       this.el.pageBadge.textContent = `第 ${value + 1} / ${this.total} 页`;
-      clearTimeout(this.sliderTimer);
-      this.sliderTimer = setTimeout(() => this.jumpTo(value), 70);
     });
+    this.el.slider.addEventListener('change', () => this.jumpTo(Number(this.el.slider.value)));
 
     this.el.pageInput.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter') return;
       const value = Number(this.el.pageInput.value);
-      if (Number.isFinite(value)) this.jumpTo(value - 1);
       this.el.pageInput.blur();
+      if (Number.isSafeInteger(value) && value > 0) this.jumpTo(value - 1);
+      else this.updateChrome();
     });
 
     // 阅读设置面板
     this.el.settingsPanel.addEventListener('change', (event) => {
       const target = event.target.closest('[data-rsetting]');
-      if (!target || target.tagName !== 'SELECT' && target.type !== 'checkbox') return;
+      if (!target) return;
+      if (target.type === 'range') {
+        this.persistSetting(target.dataset.rsetting, Number(target.value));
+        return;
+      }
+      if (target.tagName !== 'SELECT' && target.type !== 'checkbox') return;
       const value = target.type === 'checkbox' ? target.checked : target.value;
       this.updateSetting(target.dataset.rsetting, value);
     });
@@ -144,13 +152,19 @@ export class Reader {
       this.updateSetting(group.dataset.rsetting, button.dataset.value, true);
     });
 
-    this.el.imgA.addEventListener('load', () => this.checkLoading());
-    this.el.imgB.addEventListener('load', () => this.checkLoading());
-    this.el.imgA.addEventListener('error', () => this.showLoading(false));
-    this.el.imgB.addEventListener('error', () => this.checkLoading());
+    for (const img of [this.el.imgA, this.el.imgB]) {
+      img.addEventListener('load', () => this.checkLoading());
+      img.addEventListener('error', () => {
+        if (!this.visible || !img.hasAttribute('src')) return;
+        this.checkLoading();
+        this.toast(`第 ${Number(img.dataset.index) + 1} 页加载失败，请检查图片或压缩包`, true);
+      });
+    }
   }
 
   async open(book, options) {
+    if (this.opening || this.visible) return;
+    this.opening = true;
     this.book = book;
     this.settings = { ...options.settings };
     this.bookmarks = new Set((options.bookmarks || []).map((mark) => mark.page));
@@ -162,6 +176,8 @@ export class Reader {
       this.toast('无法打开这本书：文件可能已被移动或损坏', true);
       this.book = null;
       return;
+    } finally {
+      this.opening = false;
     }
 
     this.pages = data.pages;
@@ -182,6 +198,7 @@ export class Reader {
     this.panX = 0;
     this.panY = 0;
 
+    document.querySelector('.app-body').inert = true;
     this.el.reader.hidden = false;
     this.el.reader.setAttribute('aria-hidden', 'false');
     document.body.classList.add('reading');
@@ -190,17 +207,13 @@ export class Reader {
 
     this.el.title.textContent = book.title;
     this.el.meta.textContent = `${this.total} 页 · ${book.type === 'archive' ? '压缩包' : '文件夹'}`;
-    this.el.slider.max = String(this.total - 1);
-    this.el.pageTotal.textContent = String(this.total);
 
     this.applyReaderSettings();
     this.syncSettingsUI();
-    this.updateModeButtons();
     this.renderMode();
-    this.updateChrome();
     this.bindGlobal();
     this.showUI();
-    this.saveProgress(true);
+    this.saveProgress();
   }
 
   // ---------------- 渲染 ----------------
@@ -216,16 +229,21 @@ export class Reader {
     this.updateModeButtons();
 
     if (isFlip) {
-      this.destroyObserver();
-      this.el.scrollViewport.innerHTML = '';
+      this.el.scrollViewport.replaceChildren();
       this.renderFlip(false);
       this.applyZoom();
     } else {
+      this.clearFlip();
       this.renderScroll();
     }
     this.updateChrome();
-    this.previewPreload();
-    this.saveProgress();
+  }
+
+  clearFlip() {
+    this.preloadCache.clear();
+    this.el.imgA.removeAttribute('src');
+    this.el.imgB.removeAttribute('src');
+    this.showLoading(false);
   }
 
   renderFlip(animate = true) {
@@ -233,9 +251,8 @@ export class Reader {
     this.el.flipViewport.dataset.fit = fit;
     this.el.flipViewport.classList.toggle('can-scroll', fit === 'width' || fit === 'original');
 
-    const double = Boolean(this.settings.doublePage) && this.total > 1;
     const rtl = this.settings.direction === 'rtl';
-    const secondary = double && this.page + 1 < this.total ? this.page + 1 : null;
+    const secondary = this.doublePage && this.page + 1 < this.total ? this.page + 1 : null;
 
     let leftIndex = this.page;
     let rightIndex = null;
@@ -246,14 +263,14 @@ export class Reader {
 
     this.loadSlot(this.el.imgA, this.el.slotA, leftIndex);
     if (rightIndex !== null) {
-      this.el.slotB.hidden = false;
       this.loadSlot(this.el.imgB, this.el.slotB, rightIndex);
     } else {
       this.el.slotB.hidden = true;
       this.el.imgB.removeAttribute('src');
     }
 
-    this.showLoading(!(this.el.imgA.complete && this.el.imgA.naturalWidth > 0));
+    if (fit === 'width' || fit === 'original') this.el.flipViewport.scrollTo(0, 0);
+    this.checkLoading();
 
     if (animate && this.settings.animation) {
       const spread = this.el.pageSpread;
@@ -264,18 +281,14 @@ export class Reader {
       this._turnTimer = setTimeout(() => spread.classList.remove('is-turning'), 240);
     }
 
-    this.el.pageBadge.textContent = `第 ${this.page + 1} / ${this.total} 页`;
-    this.el.pageBadge.classList.toggle('is-off', !this.settings.showPageNumber);
-
-    // 双页模式需要额外预载后两页
-    this.preloadAround(secondary !== null ? 1 : 0);
+    this.preloadAround();
   }
 
   loadSlot(img, slot, index) {
     slot.hidden = false;
     const url = this.pageUrl(index);
-    if (img.dataset.url === url) return;
-    img.dataset.url = url;
+    if (img.getAttribute('src') === url && (!img.complete || img.naturalWidth)) return;
+    img.alt = `第 ${index + 1} 页`;
     img.dataset.index = String(index);
     img.src = url;
   }
@@ -285,34 +298,24 @@ export class Reader {
   }
 
   checkLoading() {
-    const ready = (img) => img.complete && img.naturalWidth > 0;
-    const readyB = this.el.slotB.hidden ? true : ready(this.el.imgB);
-    if (ready(this.el.imgA) && readyB) this.showLoading(false);
+    this.showLoading(!this.el.imgA.complete || (!this.el.slotB.hidden && !this.el.imgB.complete));
   }
 
-  preloadAround(extra = 0) {
-    const range = (this.settings.preloadPages || 0) + extra;
-    if (!range) return;
-    for (let distance = 1; distance <= range; distance += 1) {
-      for (const index of [this.page + distance, this.page - distance]) {
+  preloadAround() {
+    const range = this.settings.preloadPages;
+    const end = this.page + (this.el.slotB.hidden ? 0 : 1);
+    for (const index of this.preloadCache.keys()) {
+      if (index < this.page - range || index > end + range || (index >= this.page && index <= end)) {
+        this.preloadCache.delete(index);
+      }
+    }
+    if (this.mode !== 'flip') return;
+    for (let distance = 1; distance <= range; distance++) {
+      for (const index of [end + distance, this.page - distance]) {
         if (index < 0 || index >= this.total || this.preloadCache.has(index)) continue;
         const image = new Image();
         image.src = this.pageUrl(index);
         this.preloadCache.set(index, image);
-      }
-    }
-    const limit = Math.max(6, range * 2 + 2);
-    while (this.preloadCache.size > limit) {
-      const firstKey = this.preloadCache.keys().next().value;
-      this.preloadCache.delete(firstKey);
-    }
-  }
-
-  previewPreload() {
-    for (const [index, image] of this.preloadCache) {
-      if (index < this.page - 4 || index > this.page + 6) {
-        image.src = '';
-        this.preloadCache.delete(index);
       }
     }
   }
@@ -323,58 +326,35 @@ export class Reader {
     this.el.reader.style.setProperty('--page-gap', `${this.settings.pageGap}px`);
 
     this.el.scrollViewport.innerHTML = this.pages.map((_, index) => (
-      `<div class="scroll-page" data-index="${index}"><img src="${this.pageUrl(index)}" loading="lazy" alt=""></div>`
+      `<div class="scroll-page"><img src="${this.pageUrl(index)}" loading="lazy" alt="第 ${index + 1} 页"></div>`
     )).join('');
 
-    this.setupObserver();
     // 图片懒加载会不断改变页高，scrollToPage 会持续校正位置，避免切换模式后停在错误的页
     this.scrollToPage(this.page, false);
   }
 
-  setupObserver() {
-    this.destroyObserver();
-    this.observer = new IntersectionObserver(() => this.syncPageFromScroll(), {
-      root: this.el.scrollViewport,
-      threshold: [0, 0.15, 0.3, 0.5, 0.75, 1]
-    });
-    for (const page of this.el.scrollViewport.querySelectorAll('.scroll-page')) {
-      this.observer.observe(page);
-    }
-    // 滚动本身也是更可靠的触发源，避免快速滚动时页码滞后
-    this.el.scrollViewport.addEventListener('scroll', this.onScrollTrack, { passive: true });
-  }
-
   syncPageFromScroll() {
     const viewport = this.el.scrollViewport;
-    if (!viewport || viewport.hidden) return;
+    if (!this.visible || viewport.hidden) return;
     if (Date.now() < this.suppressScrollUntil) return;
     const rootRect = viewport.getBoundingClientRect();
     if (!rootRect.height) return;
     const mid = rootRect.top + rootRect.height / 2;
-    let best = -1;
-    let bestDist = Infinity;
-    for (const page of viewport.querySelectorAll('.scroll-page')) {
-      const rect = page.getBoundingClientRect();
-      if (rect.bottom <= rootRect.top + 2 || rect.top >= rootRect.bottom - 2) continue;
-      const dist = Math.abs(rect.top + rect.height / 2 - mid);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = Number(page.dataset.index);
-      }
+    // 卷轴按页码垂直排列，二分查找穿过视口中线的页面。
+    const pages = viewport.children;
+    if (!pages.length) return;
+    let best = 0;
+    let high = pages.length - 1;
+    while (best < high) {
+      const index = (best + high) >>> 1;
+      if (pages[index].getBoundingClientRect().bottom < mid) best = index + 1;
+      else high = index;
     }
-    if (best >= 0 && best !== this.page) {
+    if (best !== this.page) {
       this.page = best;
       this.updateChrome();
       this.saveProgress();
     }
-  }
-
-  destroyObserver() {
-    if (this.observer) {
-      this.observer.disconnect();
-      this.observer = null;
-    }
-    if (this.onScrollTrack) this.el.scrollViewport.removeEventListener('scroll', this.onScrollTrack);
   }
 
   scrollByViewport(direction) {
@@ -391,16 +371,13 @@ export class Reader {
 
   scrollToPage(index, smooth) {
     this.stopScrollAlign();
-    const target = this.el.scrollViewport.querySelector(`.scroll-page[data-index="${index}"]`);
+    const target = this.el.scrollViewport.children[index];
     if (!target) return;
     this.suppressScrollUntil = Date.now() + 650;
     this.el.scrollViewport.scrollTo({
       top: Math.max(0, target.offsetTop - 20),
       behavior: smooth ? 'smooth' : 'auto'
     });
-    this.page = index;
-    this.updateChrome();
-    this.saveProgress();
     if (smooth) {
       clearTimeout(this.alignTimer);
       this.alignTimer = setTimeout(() => this.startScrollAlign(index), 420);
@@ -419,7 +396,7 @@ export class Reader {
     const until = performance.now() + 2200;
     const tick = () => {
       if (this.alignTarget !== index) return;
-      const page = viewport.querySelector(`.scroll-page[data-index="${index}"]`);
+      const page = viewport.children[index];
       if (!page) {
         this.alignTarget = null;
         return;
@@ -440,7 +417,6 @@ export class Reader {
   stopScrollAlign() {
     clearTimeout(this.alignTimer);
     this.alignTimer = null;
-    if (this.alignTarget === null && !this.alignFrame) return;
     this.alignTarget = null;
     if (this.alignFrame) cancelAnimationFrame(this.alignFrame);
     this.alignFrame = 0;
@@ -467,7 +443,8 @@ export class Reader {
     }
   }
 
-  setPage(index, options = {}) {
+  setPage(index) {
+    if (!this.visible || !Number.isInteger(index)) return;
     const next = clamp(index, 0, this.total - 1);
     if (next === this.page) {
       this.updateChrome();
@@ -476,7 +453,7 @@ export class Reader {
     if (this.zoom > 1) this.resetZoom();
     this.page = next;
     if (this.mode === 'flip') this.renderFlip(true);
-    else if (!options.fromScroll) this.scrollToPage(next, true);
+    else this.scrollToPage(next, this.settings.animation);
     this.updateChrome();
     this.saveProgress();
     this.showUI();
@@ -486,14 +463,17 @@ export class Reader {
     this.setPage(index);
   }
 
-  goNext(step = null) {
-    const size = step ?? (this.settings.doublePage && this.total > 2 ? 2 : 1);
-    this.setPage(this.page + size);
+  get doublePage() {
+    return this.mode === 'flip' && this.settings.doublePage;
   }
 
-  goPrev(step = null) {
-    const size = step ?? (this.settings.doublePage && this.total > 2 ? 2 : 1);
-    this.setPage(this.page - size);
+  goNext() {
+    const next = this.page + (this.doublePage ? 2 : 1);
+    if (next < this.total) this.setPage(next);
+  }
+
+  goPrev() {
+    this.setPage(this.page - (this.doublePage ? 2 : 1));
   }
 
   setMode(mode) {
@@ -501,19 +481,14 @@ export class Reader {
     this.mode = mode;
     this.resetZoom();
     this.stopScrollAlign();
-    this.destroyObserver();
     this.renderMode();
+    this.saveProgress();
     this.showUI();
   }
 
-  saveProgress(immediate = false) {
-    clearTimeout(this.saveTimer);
-    const run = () => {
-      if (!this.book) return;
-      this.api.setProgress(this.book.id, this.page, this.total);
-    };
-    if (immediate) run();
-    else this.saveTimer = setTimeout(run, 320);
+  saveProgress() {
+    // 主进程合并写盘，翻页后立即关窗也能收到最新进度。
+    this.api.setProgress(this.book.id, this.page, this.total, this.doublePage);
   }
 
   // ---------------- 缩放 ----------------
@@ -527,9 +502,16 @@ export class Reader {
     this.el.zoomBadge.classList.toggle('is-visible', this.zoom > 1);
   }
 
-  setZoom(value) {
+  setZoom(value, pointer) {
     if (this.mode !== 'flip') return;
-    this.zoom = clamp(value, 1, 5);
+    const next = clamp(value, 1, 5);
+    if (pointer) {
+      const rect = this.el.pageSpread.getBoundingClientRect();
+      const delta = next / this.zoom - 1;
+      this.panX -= (pointer.clientX - rect.left - rect.width / 2) * delta;
+      this.panY -= (pointer.clientY - rect.top - rect.height / 2) * delta;
+    }
+    this.zoom = next;
     if (this.zoom === 1) {
       this.panX = 0;
       this.panY = 0;
@@ -549,13 +531,15 @@ export class Reader {
 
   async toggleBookmark() {
     if (!this.book) return;
-    const result = await this.api.toggleBookmark(this.book.id, this.page);
+    const { book, page } = this;
+    const result = await this.api.toggleBookmark(book.id, page);
+    if (this.book !== book || !this.visible) return;
     if (result.bookmarked) {
-      this.bookmarks.add(this.page);
-      this.toast(`已添加书签：第 ${this.page + 1} 页`);
+      this.bookmarks.add(page);
+      this.toast(`已添加书签：第 ${page + 1} 页`);
     } else {
-      this.bookmarks.delete(this.page);
-      this.toast(`已移除第 ${this.page + 1} 页的书签`);
+      this.bookmarks.delete(page);
+      this.toast(`已移除第 ${page + 1} 页的书签`);
     }
     this.updateChrome();
   }
@@ -572,6 +556,7 @@ export class Reader {
   }
 
   closePanels() {
+    closeSelectMenu();
     this.el.settingsPanel.hidden = true;
     this.el.scrim.hidden = true;
   }
@@ -643,6 +628,7 @@ export class Reader {
 
     if ((key === 'direction' || key === 'doublePage') && this.mode === 'flip') {
       this.renderFlip(true);
+      if (key === 'doublePage') this.saveProgress();
     }
     if (key === 'fitMode') {
       this.el.scrollViewport.classList.toggle('is-wide', value === 'width');
@@ -676,11 +662,12 @@ export class Reader {
       }
     }
 
-    clearTimeout(this.settingsTimer);
-    this.settingsTimer = setTimeout(async () => {
-      const saved = await this.api.updateSettings(this.settings);
-      if (this.onSettingsChange) this.onSettingsChange(saved);
-    }, 260);
+    if (typeof value !== 'number') this.persistSetting(key, value);
+  }
+
+  async persistSetting(key, value) {
+    const saved = await this.api.updateSettings({ [key]: value });
+    this.onSettingsChange?.(saved);
   }
 
   // ---------------- 自动隐藏 ----------------
@@ -728,6 +715,7 @@ export class Reader {
     this.el.stage.addEventListener('click', this.onClick);
     this.el.stage.addEventListener('dblclick', this.onDblClick);
     document.addEventListener('fullscreenchange', this.onFullscreen);
+    window.addEventListener('resize', this.onScrollTrack);
   }
 
   unbindGlobal() {
@@ -742,19 +730,22 @@ export class Reader {
     this.el.stage.removeEventListener('click', this.onClick);
     this.el.stage.removeEventListener('dblclick', this.onDblClick);
     document.removeEventListener('fullscreenchange', this.onFullscreen);
+    window.removeEventListener('resize', this.onScrollTrack);
+    cancelAnimationFrame(this.scrollFrame);
+    this.scrollFrame = 0;
     clearTimeout(this.hideTimer);
     clearTimeout(this.tapTimer);
     clearTimeout(this._turnTimer);
-    this.preloadCache.clear();
   }
 
   handleWheel(event) {
+    if (!this.el.stage.contains(event.target) || this.samePanelOpen()) return;
     if (this.mode === 'scroll') this.stopScrollAlign();
     if (this.mode !== 'flip') return;
 
     if (event.ctrlKey) {
       event.preventDefault();
-      this.setZoom(this.zoom + (event.deltaY < 0 ? 0.2 : -0.2));
+      this.setZoom(this.zoom + (event.deltaY < 0 ? 0.2 : -0.2), event);
       return;
     }
 
@@ -766,6 +757,9 @@ export class Reader {
       return;
     }
 
+    const viewport = this.el.flipViewport;
+    if (viewport.classList.contains('can-scroll')
+        && (viewport.scrollHeight > viewport.clientHeight || viewport.scrollWidth > viewport.clientWidth)) return;
     event.preventDefault();
     const now = Date.now();
     if (now - this.lastWheel < 200) return;
@@ -863,16 +857,17 @@ export class Reader {
     }, 200);
   }
 
-  handleDoubleClick() {
+  handleDoubleClick(event) {
     clearTimeout(this.tapTimer);
     if (this.mode !== 'flip') return;
     if (this.zoom > 1) this.resetZoom();
-    else this.setZoom(2.2);
+    else this.setZoom(2.2, event);
   }
 
   handleKeyDown(event) {
     if (!this.visible) return;
     const target = event.target;
+    if (this.samePanelOpen() && event.key !== 'Escape' && event.code !== 'Slash') return;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
       if (event.key !== 'Escape') return;
     }
@@ -992,26 +987,26 @@ export class Reader {
 
   async close() {
     if (!this.visible) return;
+    if (this.scrollFrame) this.syncPageFromScroll();
     this.visible = false;
     this.stopScrollAlign();
-    this.saveProgress(true);
     this.unbindGlobal();
-    this.destroyObserver();
     this.closePanels();
     this.el.slider.value = '0';
     this.el.pageInput.value = '1';
+    this.clearFlip();
+    this.el.scrollViewport.replaceChildren();
+    document.querySelector('.app-body').inert = false;
     this.el.reader.hidden = true;
     this.el.reader.setAttribute('aria-hidden', 'true');
     document.body.classList.remove('reading');
     this.el.reader.classList.remove('ui-hidden');
-    clearTimeout(this.saveTimer);
-    clearTimeout(this.settingsTimer);
+    this.book = null;
+    this.pages = [];
     if (document.fullscreenElement) {
       try { await document.exitFullscreen(); } catch { /* ignore */ }
     }
     document.body.classList.remove('fullscreen');
-    this.book = null;
-    this.pages = [];
     if (this.onClose) await this.onClose();
   }
 }

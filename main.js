@@ -24,7 +24,11 @@ protocol.registerSchemesAsPrivileged([
   }
 ]);
 
-const library = new Library(app.getPath('userData'));
+function reportSaveError(error) {
+  dialog.showErrorBox('阅读记录未能保存', `请检查数据目录的写入权限和磁盘空间。\n${error.message}`);
+}
+
+const library = new Library(app.getPath('userData'), reportSaveError);
 let mainWindow = null;
 
 function notFound() {
@@ -36,7 +40,7 @@ async function handleOcProtocol(request) {
     const url = new URL(request.url);
     const parts = url.pathname.split('/').filter(Boolean);
 
-    if (url.hostname === 'cover') {
+    if (url.hostname === 'cover' && parts.length === 1) {
       const coverPath = library.getCoverPath(parts[0]);
       if (!coverPath) return notFound();
       const data = await fsp.readFile(coverPath);
@@ -48,7 +52,7 @@ async function handleOcProtocol(request) {
       });
     }
 
-    if (url.hostname === 'page') {
+    if (url.hostname === 'page' && parts.length === 2 && /^\d+$/.test(parts[1])) {
       const id = parts[0];
       const index = Number(parts[1]);
       if (!id || !Number.isInteger(index)) return notFound();
@@ -80,11 +84,12 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       spellcheck: false
     }
   });
 
+  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
   mainWindow.loadFile(path.join(__dirname, 'src', 'index.html'));
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.on('closed', () => { mainWindow = null; });
@@ -152,7 +157,7 @@ async function bookContextMenu(event, id) {
       type: 'warning',
       title: '从书架移除',
       message: `确定移除《${book.title}》？`,
-      detail: '只会从书架移除，不会删除磁盘上的原文件。',
+      detail: '会清除这本书的阅读进度和书签，保留磁盘上的原文件。重新扫描不会将它加回。',
       buttons: ['移除', '取消'],
       defaultId: 1,
       cancelId: 1
@@ -213,7 +218,7 @@ function registerIpc() {
   ipcMain.handle('book:markRead', (_event, id) => library.markRead(id));
 
   ipcMain.handle('progress:set', (_event, payload) =>
-    library.setProgress(payload.bookId, payload.page, payload.total));
+    library.setProgress(payload.bookId, payload.page, payload.total, payload.doublePage));
   ipcMain.handle('progress:clear', (_event, id) => {
     library.clearBookProgress(id);
     return true;
@@ -236,9 +241,22 @@ function registerIpc() {
   ipcMain.handle('window:close', () => mainWindow && mainWindow.close());
 }
 
-app.whenReady().then(async () => {
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.focus();
+  });
+  app.whenReady().then(start).catch((error) => {
+    dialog.showErrorBox('无法打开 OfflineComics', error.message);
+    app.quit();
+  });
+}
+
+function start() {
   Menu.setApplicationMenu(null);
-  await library.init();
+  library.init();
   protocol.handle('oc', handleOcProtocol);
   registerIpc();
   createWindow();
@@ -246,11 +264,13 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
-});
+}
 
-app.on('window-all-closed', () => {
-  library.close();
-  app.quit();
+app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => {
+  try {
+    library.close();
+  } catch (error) {
+    reportSaveError(error);
+  }
 });
-
-app.on('before-quit', () => library.close());

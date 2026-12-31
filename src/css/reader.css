@@ -199,6 +199,8 @@ body.fullscreen .reader {
 
 .flip-viewport.can-scroll {
   overflow: auto;
+  align-items: safe center;
+  justify-content: safe center;
 }
 
 .flip-frame {
@@ -234,6 +236,12 @@ body.fullscreen .reader {
   padding: 22px 18px;
 }
 
+.flip-viewport[data-fit="original"] .flip-frame,
+.flip-viewport[data-fit="original"] .page-slot {
+  flex: none;
+  width: max-content;
+}
+
 .page-spread.is-turning {
   animation: pageTurn 0.2s ease;
 }
@@ -265,7 +273,7 @@ body.fullscreen .reader {
 .flip-viewport[data-fit="height"] .page-slot img {
   height: 100%;
   width: auto;
-  max-width: none;
+  max-width: 100%;
   max-height: none;
 }
 

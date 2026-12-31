@@ -5,6 +5,7 @@ const api = window.comics;
 
 const state = {
   books: [],
+  byId: new Map(),
   roots: [],
   folders: [],
   progress: {},
@@ -20,7 +21,6 @@ const state = {
 };
 
 let toastTimer = null;
-let rangeTimer = null;
 let reader = null;
 let modal = null;
 
@@ -42,7 +42,7 @@ function toast(message, isError = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.classList.remove('is-visible');
-    setTimeout(() => { el.hidden = true; }, 220);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 220);
   }, 2800);
 }
 
@@ -70,6 +70,7 @@ function formatDate(timestamp) {
 async function reload() {
   const data = await api.library();
   state.books = data.books || [];
+  state.byId = new Map(state.books.map((book) => [book.id, book]));
   state.roots = data.roots || [];
   state.folders = data.folders || [];
   state.progress = data.progress || {};
@@ -98,11 +99,13 @@ function bookMetaLine(book, context) {
   return `${book.pageCount} 页 · ${formatDate(book.addedAt)}`;
 }
 
+const titleCollator = new Intl.Collator('zh-Hans-CN', { numeric: true });
+
 function sortedBooks(list) {
   const books = [...list];
   switch (state.sort) {
     case 'name':
-      books.sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN', { numeric: true }));
+      books.sort((a, b) => titleCollator.compare(a.title, b.title));
       break;
     case 'added':
       books.sort((a, b) => b.addedAt - a.addedAt);
@@ -178,8 +181,12 @@ function renderFolderNav() {
   if (!list || !empty) return;
 
   empty.hidden = state.folders.length > 0;
+  const counts = new Map();
+  for (const { folderId } of state.books) {
+    if (folderId) counts.set(folderId, (counts.get(folderId) || 0) + 1);
+  }
   list.innerHTML = state.folders.map((folder) => {
-    const count = state.books.filter((book) => book.folderId === folder.id).length;
+    const count = counts.get(folder.id) || 0;
     const active = state.view === 'library' && state.activeFolderId === folder.id;
     return `
       <button class="nav-item folder-item${active ? ' is-active' : ''}" data-folder="${folder.id}" title="${escapeHtml(folder.name)}（右键管理）">
@@ -210,7 +217,7 @@ function renderView() {
     ? state.folders.find((item) => item.id === state.activeFolderId)
     : null;
   const scopeBooks = folder ? state.books.filter((book) => book.folderId === folder.id) : state.books;
-  const total = isRecent ? state.recent.filter((id) => state.books.some((b) => b.id === id)).length : scopeBooks.length;
+  const total = isRecent ? state.recent.filter((id) => state.byId.has(id)).length : scopeBooks.length;
   const title = isRecent ? '最近阅读' : folder ? folder.name : '书架';
   const subtitle = isRecent
     ? `${total} 本有阅读记录 · 继续上次的故事`
@@ -322,19 +329,9 @@ function renderGrid() {
   const grid = $('#bookGrid');
   if (!grid) return;
 
-  let books;
-  if (state.view === 'recent') {
-    const ids = state.recent;
-    books = sortedBooks(ids.map((id) => state.books.find((book) => book.id === id)).filter(Boolean));
-    const query = state.search.trim().toLowerCase();
-    if (query) {
-      books = books.filter((book) =>
-        book.title.toLowerCase().includes(query)
-        || (book.tags || []).some((tag) => tag.toLowerCase().includes(query)));
-    }
-  } else {
-    books = filteredBooks();
-  }
+  const books = filteredBooks(state.view === 'recent'
+    ? state.recent.map((id) => state.byId.get(id)).filter(Boolean)
+    : state.books);
 
   const filtering = Boolean(state.search.trim() || state.activeTag);
   if (!books.length) {
@@ -412,9 +409,9 @@ function bookmarksViewHtml() {
   }
 
   const rows = marks.map((mark) => {
-    const book = state.books.find((item) => item.id === mark.bookId);
+    const book = state.byId.get(mark.bookId);
     return `
-      <div class="bookmark-row" data-action="open-bookmark" data-book="${mark.bookId}" data-page="${mark.page}">
+      <div class="bookmark-row" tabindex="0" role="button" data-action="open-bookmark" data-book="${mark.bookId}" data-page="${mark.page}">
         <div class="bookmark-page">${mark.page + 1}</div>
         <div class="bookmark-info">
           <h3>${escapeHtml(book ? book.title : '已移除的漫画')}</h3>
@@ -516,7 +513,7 @@ function settingsViewHtml() {
         </div>
         <div class="setting-row">
           <div class="setting-label"><span>预加载页数</span><small>提前缓存前后页，翻页更流畅</small></div>
-          <div class="range-wrap"><input type="range" min="0" max="5" step="1" data-setting="preloadPages" value="${s.preloadPages}"><em>${rangeLabel('preloadPages', s.preloadPages)}</em></div>
+          <div class="range-wrap"><input type="range" min="0" max="6" step="1" data-setting="preloadPages" value="${s.preloadPages}"><em>${rangeLabel('preloadPages', s.preloadPages)}</em></div>
         </div>
         <div class="setting-row">
           <div class="setting-label"><span>阅读背景</span><small>适合不同画面的底色</small></div>
@@ -577,7 +574,7 @@ function settingsViewHtml() {
         </div>
       </section>
 
-      <p class="settings-note">阅读时按 <kbd>?</kbd> 可查看快捷键；按 <kbd>F</kbd> 切换全屏。</p>
+      <p class="settings-note">阅读时按 <kbd>/</kbd> 可查看快捷键；按 <kbd>F</kbd> 切换全屏。</p>
     </div>
   `;
 }
@@ -655,7 +652,7 @@ function openFolderEditor(folder) {
 }
 
 function openBookEditor(id, options = {}) {
-  const book = state.books.find((item) => item.id === id);
+  const book = state.byId.get(id);
   if (!book) return;
   const coverIndex = Math.min(book.coverPage || 0, Math.max(0, book.pageCount - 1));
   const folderOptions = [
@@ -774,7 +771,7 @@ async function deleteFolder() {
 
 async function saveBookEditor() {
   const id = modal?.bookId;
-  const book = state.books.find((item) => item.id === id);
+  const book = state.byId.get(id);
   if (!id || !book) return;
   const title = $('#editorTitle').value.trim();
   if (!title) {
@@ -787,20 +784,17 @@ async function saveBookEditor() {
   const coverPage = Number($('#editorCoverRange').value);
 
   await api.updateBook(id, { title, tags, folderId });
-  if (coverPage !== (book.coverPage || 0) || !book.hasCover) {
-    const updated = await api.setCover(id, coverPage);
-    if (!updated) toast('封面生成失败，请换一页试试', true);
-    else book.coverUpdatedAt = Date.now();
-  }
+  const changeCover = coverPage !== (book.coverPage || 0) || !book.hasCover;
+  const coverFailed = changeCover && !await api.setCover(id, coverPage);
   closeModal();
   await reload();
   render();
-  toast('已保存修改');
+  toast(coverFailed ? '书籍信息已保存，封面生成失败，请换一页试试' : '已保存修改', coverFailed);
 }
 
 async function handleBookMenu(id) {
   const result = await api.contextMenu(id);
-  const book = state.books.find((item) => item.id === id);
+  const book = state.byId.get(id);
   if (!result) return;
 
   if (result === 'read') return openBook(id);
@@ -823,8 +817,11 @@ async function handleBookMenu(id) {
 }
 
 function openBook(id, options = {}) {
-  const book = state.books.find((item) => item.id === id);
-  if (!book) return;
+  const book = state.byId.get(id);
+  if (!book) {
+    toast('书籍不在书架中，请检查原文件并重新扫描', true);
+    return;
+  }
   reader.open(book, {
     progress: progressOf(id),
     settings: state.settings,
@@ -834,35 +831,29 @@ function openBook(id, options = {}) {
   });
 }
 
-async function importPaths(paths, folderId = null) {
-  if (!paths.length) {
-    toast('没有识别到可导入的文件', true);
+async function importBooks(request) {
+  let result;
+  try {
+    result = await request;
+  } catch (error) {
+    console.error(error);
+    toast('导入失败，请检查读写权限或等待当前扫描完成后重试', true);
     return;
   }
-  toast('正在扫描并导入…');
-  try {
-    const result = await api.addPaths(paths, folderId);
-    await reload();
-    render();
-    reportImport(result);
-  } catch (error) {
-    toast('导入失败，请检查路径是否可读', true);
-  }
-}
-
-function reportImport(result) {
   if (!result) return;
+  await reload();
+  render();
   if (result.added > 0) {
     toast(`已添加 ${result.added} 本漫画${result.skipped ? `，跳过 ${result.skipped} 项` : ''}`);
   } else if (result.skipped > 0) {
-    toast('没有发现新的漫画，已跳过不支持的文件', true);
+    toast(`跳过 ${result.skipped} 项，请检查文件格式和读取权限`, true);
   } else {
     toast('书架已经是最新的，没有新增内容');
   }
 }
 
 async function refreshLibrary() {
-  if (!state.roots.length) {
+  if (!state.roots.length && !state.books.length) {
     toast('还没有添加书库目录，先添加漫画吧');
     return;
   }
@@ -874,9 +865,11 @@ async function refreshLibrary() {
     const parts = [];
     if (result.added) parts.push(`新增 ${result.added} 本`);
     if (result.removed) parts.push(`移除 ${result.removed} 本`);
-    toast(parts.length ? `扫描完成：${parts.join('，')}` : '扫描完成，书架没有变化');
-  } catch {
-    toast('扫描失败', true);
+    if (result.skipped) parts.push(`跳过 ${result.skipped} 项，请检查文件格式和读取权限`);
+    toast(parts.length ? `扫描完成：${parts.join('，')}` : '扫描完成，书架没有变化', Boolean(result.skipped));
+  } catch (error) {
+    console.error(error);
+    toast('扫描未完成，请检查读写权限或稍后重试', true);
   }
 }
 
@@ -886,20 +879,12 @@ function toggleAddMenu() {
   menu.classList.toggle('is-open');
 }
 
-async function handleAddFolder() {
-  const result = await api.addFolder();
-  if (!result) return;
-  await reload();
-  render();
-  reportImport(result);
+function handleAddFolder() {
+  return importBooks(api.addFolder());
 }
 
-async function handleAddFiles() {
-  const result = await api.addFiles();
-  if (!result) return;
-  await reload();
-  render();
-  reportImport(result);
+function handleAddFiles() {
+  return importBooks(api.addFiles());
 }
 
 async function updateSetting(key, value) {
@@ -1065,8 +1050,8 @@ function setupViewEvents() {
     const control = event.target.closest('[data-setting]');
     if (!control) return;
     const key = control.dataset.setting;
-    if (control.type === 'range') return;
-    const value = control.type === 'checkbox' ? control.checked : control.value;
+    const value = control.type === 'range' ? Number(control.value)
+      : control.type === 'checkbox' ? control.checked : control.value;
     await updateSetting(key, value);
   });
 
@@ -1077,8 +1062,6 @@ function setupViewEvents() {
     const value = Number(control.value);
     const em = control.closest('.range-wrap')?.querySelector('em');
     if (em) em.textContent = rangeLabel(key, value);
-    clearTimeout(rangeTimer);
-    rangeTimer = setTimeout(() => updateSetting(key, value), 200);
   });
 
   root.addEventListener('input', (event) => {
@@ -1089,17 +1072,14 @@ function setupViewEvents() {
 
   root.addEventListener('change', (event) => {
     if (event.target.id !== 'sortSelect') return;
-    state.sort = event.target.value;
-    api.updateSettings({ librarySort: state.sort }).then((settings) => {
-      state.settings = settings;
-    });
-    renderGrid();
+    updateSetting('librarySort', event.target.value);
   });
 
   root.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter') return;
-    const card = event.target.closest('.book-card');
-    if (card) openBook(card.dataset.id);
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (!event.target.matches('.book-card, .bookmark-row')) return;
+    event.preventDefault();
+    event.target.click();
   });
 
   root.addEventListener('contextmenu', (event) => {
@@ -1195,9 +1175,10 @@ function setupDropzone() {
     depth = 0;
     overlay.hidden = true;
     const files = [...(event.dataTransfer?.files || [])];
-    const paths = files.map((file) => api.getPathForFile(file)).filter(Boolean);
+    if (!files.length) return;
     const folderId = state.view === 'library' ? state.activeFolderId : null;
-    await importPaths(paths, folderId);
+    toast('正在扫描并导入…');
+    await importBooks(api.addDroppedFiles(files, folderId));
   });
 }
 
@@ -1232,6 +1213,11 @@ async function boot() {
   enhanceSelects(document);
   state.booted = true;
 }
+
+window.addEventListener('unhandledrejection', (event) => {
+  console.error(event.reason);
+  toast('操作未完成，请检查文件和数据目录的读写权限，或等待扫描结束后重试', true);
+});
 
 boot().catch((error) => {
   console.error(error);
